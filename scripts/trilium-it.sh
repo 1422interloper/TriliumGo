@@ -35,4 +35,12 @@ echo "Trilium $VERSION ready at $URL"
 ./gradlew :core:sync:test --console=plain --rerun-tasks \
   -PtriliumItUrl="$URL" -PtriliumItPassword="$PASSWORD" "$@"
 
-[[ "${KEEP:-}" == 1 ]] && echo "Server left running: $URL (password $PASSWORD); stop with: $ENGINE rm -f $NAME"
+# The server tests skip themselves without a server; here they must have run.
+RESULT="core/sync/build/test-results/test/TEST-interloper.io.triliumgo.sync.it.TriliumServerIntegrationTest.xml"
+if [[ ! -f "$RESULT" ]] || ! grep -q 'skipped="0"' "$RESULT"; then
+  echo "TriliumServerIntegrationTest did not run against the server"; exit 1
+fi
+
+if [[ "${KEEP:-}" == 1 ]]; then
+  echo "Server left running: $URL (password $PASSWORD); stop with: $ENGINE rm -f $NAME"
+fi
