@@ -34,7 +34,7 @@ jobs:
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
       - name: Test, lint and build
-        run: ./gradlew :core:sync:test :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --console=plain
+        run: ./gradlew :core:sync:test :core:data:testDebugUnitTest :core:data:lintDebug :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --console=plain
       - name: Upload reports
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -42,6 +42,7 @@ jobs:
           name: unit-reports
           path: |
             core/sync/build/reports/tests/
+            core/data/build/reports/
             app/build/reports/
           retention-days: 7
 
@@ -65,11 +66,14 @@ jobs:
       - name: Run the real-server tests
         env:
           TRILIUM_VERSION: ${{ matrix.trilium }}
-        run: scripts/trilium-it.sh --tests '*IntegrationTest'
+          IT_ONLY: "1"
+        run: scripts/trilium-it.sh
       - name: Upload reports
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: trilium-${{ matrix.trilium }}-reports
-          path: core/sync/build/reports/tests/
+          path: |
+            core/sync/build/reports/tests/
+            core/data/build/reports/tests/
           retention-days: 7

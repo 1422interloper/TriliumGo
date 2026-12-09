@@ -3,7 +3,8 @@ package interloper.io.triliumgo.sync.auth
 import java.time.Clock
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
-import java.util.Base64
+import okio.ByteString.Companion.encodeUtf8
+import okio.ByteString.Companion.toByteString
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
@@ -19,10 +20,10 @@ public object SyncAuth {
     public fun loginHash(documentSecret: String, timestamp: String): String {
         val mac = Mac.getInstance("HmacSHA256")
         mac.init(SecretKeySpec(documentSecret.toByteArray(Charsets.US_ASCII), "HmacSHA256"))
-        return Base64.getEncoder().encodeToString(mac.doFinal(timestamp.toByteArray(Charsets.UTF_8)))
+        return mac.doFinal(timestamp.toByteArray(Charsets.UTF_8)).toByteString().base64()
     }
 
     /** Value of the `trilium-cred` header for the sync seed request. */
     public fun credentialHeader(password: String): String =
-        Base64.getEncoder().encodeToString("dummy:$password".toByteArray(Charsets.UTF_8))
+        "dummy:$password".encodeUtf8().base64()
 }

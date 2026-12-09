@@ -184,6 +184,13 @@ After `POST /api/sync/finished`, call `GET /api/sync/check`. The answer is
   change to the same entity with a different hash. If so, park the remote version for the conflict
   screen instead of letting the newest timestamp win silently. A parked entity is not pushed, and the
   integrity check is skipped, until the user picks a version.
+  - The parked change is stamped with the server's instanceId, so "keep theirs" stores it without
+    pushing it back.
+  - "Keep mine" re-records our change with a new changeId dated *now*. Keeping the old date would
+    lose on the server: the competing edit is newer, and the server keeps the newest.
+- **Where this lives:** `ReferenceSyncStore` (core/sync test fixtures) is the executable version of
+  this section, and `RoomSyncStore` (core/data) must pass the same `SyncStoreContract` and
+  `TriliumServerContract` tests.
 - **Rows kept verbatim:** synced rows are stored exactly as received, and only the fields we query
   are indexed. A new server column then travels back unchanged instead of breaking the app.
 

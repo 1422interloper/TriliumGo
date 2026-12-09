@@ -1,8 +1,10 @@
-package interloper.io.triliumgo.sync.engine
+package interloper.io.triliumgo.sync.testing
 
 import interloper.io.triliumgo.sync.EntityIds
 import interloper.io.triliumgo.sync.SyncConstants
 import interloper.io.triliumgo.sync.auth.SyncAuth
+import interloper.io.triliumgo.sync.engine.ApplyResult
+import interloper.io.triliumgo.sync.engine.OutgoingChange
 import interloper.io.triliumgo.sync.hash.EntityHashing
 import interloper.io.triliumgo.sync.hash.TriliumHashes
 import interloper.io.triliumgo.sync.protocol.EntityChange
@@ -11,21 +13,24 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.longOrNull
+import java.time.Clock
 import java.util.Base64
 
 /**
  * A complete in-memory SyncStore that follows docs/sync-protocol.md sections 5 and 9 to the letter.
- * It is the executable specification for the Room implementation: both must behave the same.
+ * It is the executable specification for the Room implementation: both pass [SyncStoreContract]
+ * and [TriliumServerContract].
  */
-class ReferenceSyncStore(private val instanceId: String = EntityIds.newInstanceId()) : SyncStore {
-    data class Key(val entityName: String, val entityId: String)
-    data class Stored(val localId: Long, val change: EntityChange)
-    data class Conflict(val local: Stored, val remote: EntityChangeRecord)
+class ReferenceSyncStore(
+    private val instanceId: String = EntityIds.newInstanceId(),
+    private val clock: Clock = Clock.systemUTC(),
+) : TestSyncStore {
+    private data class Key(val entityName: String, val entityId: String)
+    private data class Stored(val localId: Long, val change: EntityChange)
 
-    val rows = LinkedHashMap<Key, JsonObject>()
-    val changes = LinkedHashMap<Key, Stored>()
-    val parked = LinkedHashMap<Key, Conflict>()
+    private val rows = LinkedHashMap<Key, JsonObject>()
+    private val changes = LinkedHashMap<Key, Stored>()
+    private val parked = LinkedHashMap<Key, EntityChangeRecord>()
     private var nextLocalId = 1L
     private var lastPull = 0L
     private var lastPush = 0L
@@ -50,7 +55,7 @@ class ReferenceSyncStore(private val instanceId: String = EntityIds.newInstanceI
     override suspend fun applyIncoming(records: List<EntityChangeRecord>, senderInstanceId: String, newPullCursor: Long): ApplyResult {
         var result = ApplyResult()
         val knownChangeIds = changes.values.mapNotNullTo(HashSet()) { it.change.changeId }
-        val now = SyncAuth.utcTimestamp()
+        val now = SyncAuth.utcTimestamp(clock)
 
         for (record in records) {
             val incoming = record.entityChange
@@ -67,7 +72,7 @@ class ReferenceSyncStore(private val instanceId: String = EntityIds.newInstanceI
             // Trilium Go addition: an unsent local edit of the same entity is a conflict for the user.
             val localIsUnsent = local != null && local.localId > lastPush && local.change.instanceId == instanceId
             if (localIsUnsent && incoming.entityName != SyncConstants.NOTE_REORDERING && local.change.hash != remote.hash) {
-                parked[key] = Conflict(local, record.copy(entityChange = remote))
+                parked[key] = EntityChangeRecord(remote.copy(instanceId = senderInstanceId), record.entity)
                 result += ApplyResult(conflicts = 1)
                 continue
             }
@@ -79,7 +84,7 @@ class ReferenceSyncStore(private val instanceId: String = EntityIds.newInstanceI
 
             if (remoteWins) {
                 applyRow(key, remote, record.entity)
-                changes[key] = Stored(nextLocalId++, remote.copy(instanceId = senderInstanceId))
+                store(key, remote.copy(instanceId = senderInstanceId))
                 result += ApplyResult(applied = 1)
             } else if (local.change.hash != remote.hash || local.change.isErased != remote.isErased) {
                 requeue(key) // ours is newer: send it again
@@ -109,42 +114,51 @@ class ReferenceSyncStore(private val instanceId: String = EntityIds.newInstanceI
         )
 
     override suspend fun requeueSector(entityName: String, sector: String) {
-        changes.keys.filter { it.entityName == entityName && it.entityId.startsWith(sector) }.forEach(::requeue)
+        changes.keys.filter { it.entityName == entityName && it.entityId.startsWith(sector) }.forEach { requeue(it) }
     }
 
-    private fun requeue(key: Key) {
+    private fun store(key: Key, change: EntityChange) {
+        changes[key] = Stored(nextLocalId++, change)
+    }
+
+    private fun requeue(key: Key, utcDateChanged: String? = null) {
         val stored = changes[key] ?: return
-        changes[key] = Stored(nextLocalId++, stored.change.copy(changeId = EntityIds.newChangeId(), instanceId = instanceId))
+        store(key, stored.change.copy(
+            changeId = EntityIds.newChangeId(),
+            instanceId = instanceId,
+            utcDateChanged = utcDateChanged ?: stored.change.utcDateChanged,
+        ))
     }
 
-    // ---- Local edits, as the app's repository will make them ----
+    // ---- Local edits ----
 
-    /** Saves [row] (SQLite columns) as a local change and records its entity change with our hash. */
-    fun saveLocal(entityName: String, row: JsonObject, utcDateChanged: String = SyncAuth.utcTimestamp()) {
+    override suspend fun saveLocal(entityName: String, row: JsonObject, utcDateChanged: String) {
         val id = row[primaryKey(entityName)]!!.jsonPrimitive.content
         val hash = if (entityName == "blobs") blobHash(row) else EntityHashing.hash(entityName, row)
         val key = Key(entityName, id)
         rows[key] = row
-        changes[key] = Stored(
-            nextLocalId++,
-            EntityChange(
-                entityName = entityName, entityId = id, hash = hash, utcDateChanged = utcDateChanged,
-                isSynced = true, componentId = SyncConstants.NO_COMPONENT, changeId = EntityIds.newChangeId(), instanceId = instanceId,
-            ),
-        )
+        store(key, EntityChange(
+            entityName = entityName, entityId = id, hash = hash, utcDateChanged = utcDateChanged,
+            isSynced = true, componentId = SyncConstants.NO_COMPONENT, changeId = EntityIds.newChangeId(), instanceId = instanceId,
+        ))
     }
 
-    /** Resolves a parked conflict by taking the server's version. */
-    fun resolveKeepRemote(entityName: String, entityId: String) {
+    override suspend fun resolveKeepRemote(entityName: String, entityId: String) {
         val key = Key(entityName, entityId)
-        val conflict = parked.remove(key) ?: return
-        applyRow(key, conflict.remote.entityChange, conflict.remote.entity)
-        changes[key] = Stored(nextLocalId++, conflict.remote.entityChange)
+        val remote = parked.remove(key) ?: return
+        applyRow(key, remote.entityChange, remote.entity)
+        store(key, remote.entityChange)
     }
 
-    fun row(entityName: String, entityId: String): JsonObject? = rows[Key(entityName, entityId)]
+    override suspend fun resolveKeepLocal(entityName: String, entityId: String) {
+        val key = Key(entityName, entityId)
+        parked.remove(key) ?: return
+        requeue(key, utcDateChanged = SyncAuth.utcTimestamp(clock))
+    }
 
-    fun recordsOf(entityName: String): List<Pair<EntityChange, JsonObject?>> =
+    override suspend fun row(entityName: String, entityId: String): JsonObject? = rows[Key(entityName, entityId)]
+
+    override suspend fun recordsOf(entityName: String): List<Pair<EntityChange, JsonObject?>> =
         changes.filterKeys { it.entityName == entityName }.map { (key, stored) -> stored.change to rows[key] }
 
     companion object {
@@ -171,7 +185,5 @@ class ReferenceSyncStore(private val instanceId: String = EntityIds.newInstanceI
             blobBytes(row),
             (row["textRepresentation"] as? JsonPrimitive)?.contentOrNull,
         )
-
-        fun longColumn(row: JsonObject, column: String): Long? = (row[column] as? JsonPrimitive)?.longOrNull
     }
 }
