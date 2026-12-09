@@ -220,5 +220,5 @@ address. `TriliumServerIntegrationTest` then:
 - pushes a note made on the phone and reads it back through ETAPI
 - edits a note on both sides and checks the conflict is parked, not overwritten
 
-Without the script, the test is skipped. `TRILIUM_VERSION=v0.107.2 scripts/trilium-it.sh` tests
+Without the script, the test is skipped. `TRILIUM_VERSION=v0.107.0 scripts/trilium-it.sh` tests
 another server version.

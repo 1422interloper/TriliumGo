@@ -2,7 +2,7 @@
 # Runs the :core:sync tests against a throwaway Trilium server in Podman (or Docker).
 #
 #   scripts/trilium-it.sh            # Trilium v0.108.0
-#   TRILIUM_VERSION=v0.107.2 scripts/trilium-it.sh
+#   TRILIUM_VERSION=v0.107.0 scripts/trilium-it.sh
 #   KEEP=1 scripts/trilium-it.sh     # leave the server running afterwards
 set -euo pipefail
 
