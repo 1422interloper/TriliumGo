@@ -4,7 +4,6 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
     alias(libs.plugins.hilt)
-    alias(libs.plugins.room)
 }
 
 android {
@@ -39,16 +38,32 @@ android {
         // java.time (used by the sync code) needs Android 8 without this; minSdk is 24.
         isCoreLibraryDesugaringEnabled = true
     }
+    testOptions {
+        unitTests {
+            // Robolectric (Compose UI tests, the real-server test) needs the merged resources.
+            isIncludeAndroidResources = true
+            all { test ->
+                test.jvmArgs("--enable-native-access=ALL-UNNAMED")
+                // Real-server tests run only when scripts/trilium-it.sh passes a server address; the
+                // same block is in the core modules. -PtriliumItOnly runs just those tests.
+                val url = providers.gradleProperty("triliumItUrl")
+                url.orNull?.let { test.systemProperty("trilium.it.url", it) }
+                providers.gradleProperty("triliumItPassword").orNull?.let { test.systemProperty("trilium.it.password", it) }
+                test.inputs.property("triliumItUrl", url.orElse(""))
+                if (providers.gradleProperty("triliumItOnly").isPresent) test.filter.includeTestsMatching("*ServerTest")
+                test.testLogging {
+                    events("failed", "skipped")
+                    exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+                }
+            }
+        }
+    }
     buildFeatures {
         compose = true
         buildConfig = true
     }
 }
 
-room {
-    // Exported schemas are versioned in git so migrations can be tested.
-    schemaDirectory("$projectDir/schemas")
-}
 
 dependencies {
     coreLibraryDesugaring(libs.desugar.jdk.libs)
@@ -70,6 +85,7 @@ dependencies {
     // Compose
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.material3)
+    implementation(libs.androidx.compose.material.icons.core)
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.graphics)
     implementation(libs.androidx.compose.ui.tooling.preview)
@@ -87,11 +103,9 @@ dependencies {
     ksp(libs.kotlin.metadata.jvm)
     implementation(libs.androidx.hilt.lifecycle.viewmodel.compose)
 
-    // Persistence
+    // Persistence (the Trilium database itself lives in :core:data) and background work
     implementation(libs.androidx.datastore.preferences)
-    implementation(libs.androidx.room.runtime)
-    implementation(libs.androidx.room.ktx)
-    ksp(libs.androidx.room.compiler)
+    implementation(libs.androidx.work.runtime.ktx)
 
     // Kotlin
     implementation(libs.kotlinx.coroutines.android)
@@ -109,13 +123,17 @@ dependencies {
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(platform(libs.okhttp.bom))
     testImplementation(libs.okhttp.mockwebserver)
+    testImplementation(testFixtures(project(":core:sync")))
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.core)
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation(libs.androidx.compose.ui.test.junit4)
 
     // Instrumented tests
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(libs.androidx.junit)
-    androidTestImplementation(libs.androidx.room.testing)
     androidTestImplementation(libs.hilt.android.testing)
     kspAndroidTest(libs.hilt.compiler)
     kspAndroidTest(libs.kotlin.metadata.jvm)
