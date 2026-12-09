@@ -1,4 +1,4 @@
-package interloper.io.triliumgo.sync.it
+package interloper.io.triliumgo.sync.testing
 
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject

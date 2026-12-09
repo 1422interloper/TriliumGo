@@ -36,6 +36,8 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+        // java.time (used by the sync code) needs Android 8 without this; minSdk is 24.
+        isCoreLibraryDesugaringEnabled = true
     }
     buildFeatures {
         compose = true
@@ -49,8 +51,11 @@ room {
 }
 
 dependencies {
-    // Trilium sync protocol (pure JVM module)
+    coreLibraryDesugaring(libs.desugar.jdk.libs)
+
+    // Trilium sync protocol (pure JVM module) and the local database
     implementation(project(":core:sync"))
+    implementation(project(":core:data"))
 
     // AndroidX core
     implementation(libs.androidx.core.ktx)

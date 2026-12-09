@@ -3,6 +3,8 @@
 plugins {
     alias(libs.plugins.kotlin.jvm)
     alias(libs.plugins.kotlin.serialization)
+    // Shared test code (reference store, store contract, real-server scenarios) for other modules.
+    `java-test-fixtures`
 }
 
 java {
@@ -23,15 +25,30 @@ dependencies {
     api(platform(libs.okhttp.bom))
     api(libs.okhttp)
 
+    testFixturesApi(libs.junit)
+    testFixturesApi(libs.kotlinx.coroutines.test)
+
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.okhttp.mockwebserver)
 }
 
-// The real-server integration test runs only when scripts/trilium-it.sh passes a server address.
+// Test fixtures are test code: no explicit-API rules there.
+tasks.named<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>("compileTestFixturesKotlin") {
+    compilerOptions.freeCompilerArgs.add("-Xexplicit-api=disable")
+}
+
+// Real-server tests run only when scripts/trilium-it.sh passes a server address; the same block is
+// in core/data/build.gradle.kts. -PtriliumItOnly runs just those tests.
 tasks.test {
-    providers.gradleProperty("triliumItUrl").orNull?.let { systemProperty("trilium.it.url", it) }
+    val url = providers.gradleProperty("triliumItUrl")
+    url.orNull?.let { systemProperty("trilium.it.url", it) }
     providers.gradleProperty("triliumItPassword").orNull?.let { systemProperty("trilium.it.password", it) }
-    inputs.property("triliumItUrl", providers.gradleProperty("triliumItUrl").orElse(""))
-    testLogging { events("failed", "skipped"); showStandardStreams = providers.gradleProperty("triliumItUrl").isPresent; exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
+    inputs.property("triliumItUrl", url.orElse(""))
+    if (providers.gradleProperty("triliumItOnly").isPresent) filter.includeTestsMatching("*ServerTest")
+    testLogging {
+        events("failed", "skipped")
+        showStandardStreams = url.isPresent
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+    }
 }

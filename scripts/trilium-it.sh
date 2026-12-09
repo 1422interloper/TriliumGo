@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Runs the :core:sync tests against a throwaway Trilium server in Podman (or Docker).
+# Runs the sync and database tests against a throwaway Trilium server in Podman (or Docker).
 #
 #   scripts/trilium-it.sh            # Trilium v0.108.0
+#   IT_ONLY=1 scripts/trilium-it.sh  # only the real-server tests (what CI runs)
 #   TRILIUM_VERSION=v0.107.0 scripts/trilium-it.sh
 #   KEEP=1 scripts/trilium-it.sh     # leave the server running afterwards
 set -euo pipefail
@@ -32,14 +33,19 @@ curl -sf -X POST "$URL/api/setup/new-document?skipDemoDb" -H 'Content-Type: appl
 curl -s -o /dev/null -X POST "$URL/set-password" --data-urlencode "password1=$PASSWORD" --data-urlencode "password2=$PASSWORD"
 echo "Trilium $VERSION ready at $URL"
 
-./gradlew :core:sync:test --console=plain --rerun-tasks \
-  -PtriliumItUrl="$URL" -PtriliumItPassword="$PASSWORD" "$@"
+ARGS=(-PtriliumItUrl="$URL" -PtriliumItPassword="$PASSWORD")
+[[ "${IT_ONLY:-}" == 1 ]] && ARGS+=(-PtriliumItOnly)
+# --rerun reruns just the test tasks (not code generation) even if nothing else changed.
+./gradlew :core:sync:test --rerun :core:data:testDebugUnitTest --rerun --console=plain "${ARGS[@]}" "$@"
 
-# The server tests skip themselves without a server; here they must have run.
-RESULT="core/sync/build/test-results/test/TEST-interloper.io.triliumgo.sync.it.TriliumServerIntegrationTest.xml"
-if [[ ! -f "$RESULT" ]] || ! grep -q 'skipped="0"' "$RESULT"; then
-  echo "TriliumServerIntegrationTest did not run against the server"; exit 1
-fi
+# The server tests skip themselves without a server; here every one of them must have run.
+for RESULT in \
+  core/sync/build/test-results/test/TEST-interloper.io.triliumgo.sync.testing.ReferenceStoreServerTest.xml \
+  core/data/build/test-results/testDebugUnitTest/TEST-interloper.io.triliumgo.data.RoomStoreServerTest.xml; do
+  if [[ ! -f "$RESULT" ]] || ! grep -q 'skipped="0"' "$RESULT"; then
+    echo "$(basename "$RESULT") did not run against the server"; exit 1
+  fi
+done
 
 if [[ "${KEEP:-}" == 1 ]]; then
   echo "Server left running: $URL (password $PASSWORD); stop with: $ENGINE rm -f $NAME"

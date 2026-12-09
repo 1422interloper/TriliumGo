@@ -3,20 +3,19 @@ package interloper.io.triliumgo.sync.hash
 import interloper.io.triliumgo.sync.SyncConstants
 import java.security.MessageDigest
 import java.text.Normalizer
-import java.util.Base64
+import okio.ByteString.Companion.toByteString
 
 /**
  * The fingerprints Trilium uses to compare data between devices.
  * See docs/sync-protocol.md section 7.
  */
 public object TriliumHashes {
-    private val base64 = Base64.getEncoder()
 
     /** Base64 of SHA-1 over the NFC-normalised UTF-8 text. */
     public fun sha1Base64(text: String): String {
         val normalized = Normalizer.normalize(text, Normalizer.Form.NFC)
         val digest = MessageDigest.getInstance("SHA-1").digest(normalized.toByteArray(Charsets.UTF_8))
-        return base64.encodeToString(digest)
+        return digest.toByteString().base64()
     }
 
     /**
@@ -51,7 +50,7 @@ public object TriliumHashes {
         val sha512 = MessageDigest.getInstance("SHA-512")
         if (isProtected) sha512.update(SyncConstants.PROTECTED_BLOB_PREFIX.toByteArray(Charsets.UTF_8))
         val digest = sha512.digest(plaintext)
-        return base64.encodeToString(digest.copyOf(15)).replace('+', 'X').replace('/', 'Y')
+        return digest.copyOf(15).toByteString().base64().replace('+', 'X').replace('/', 'Y')
     }
 
     /** One row of entity_changes as the integrity check sees it. */

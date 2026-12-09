@@ -1,9 +1,8 @@
-package interloper.io.triliumgo.sync.it
+package interloper.io.triliumgo.sync.testing
 
 import interloper.io.triliumgo.sync.EntityIds
 import interloper.io.triliumgo.sync.SyncConstants
 import interloper.io.triliumgo.sync.auth.SyncAuth
-import interloper.io.triliumgo.sync.engine.ReferenceSyncStore
 import interloper.io.triliumgo.sync.engine.SyncEngine
 import interloper.io.triliumgo.sync.engine.SyncResult
 import interloper.io.triliumgo.sync.hash.EntityHashing
@@ -29,10 +28,14 @@ import java.time.format.DateTimeFormatter
 import java.util.Base64
 
 /**
- * Runs the sync module against a real Trilium server. Skipped unless scripts/trilium-it.sh starts a
- * server and passes its address (Gradle properties triliumItUrl and triliumItPassword).
+ * Runs a store and the sync engine against a real Trilium server. Subclasses (named *ServerTest)
+ * supply the store. Skipped unless scripts/trilium-it.sh starts a server and passes its address
+ * (Gradle properties triliumItUrl and triliumItPassword).
  */
-class TriliumServerIntegrationTest {
+abstract class TriliumServerContract {
+    /** A new, empty store. */
+    abstract fun newStore(): TestSyncStore
+
     private val url: String? = System.getProperty("trilium.it.url")
     private val password: String = System.getProperty("trilium.it.password") ?: "it-password"
 
@@ -50,7 +53,7 @@ class TriliumServerIntegrationTest {
         secret = client.fetchSyncSeed(password).documentSecret
     }
 
-    private fun engine(store: ReferenceSyncStore) = SyncEngine(SyncHttpClient(url!!.toHttpUrl()), store, secret, syncVersion)
+    private fun engine(store: TestSyncStore) = SyncEngine(SyncHttpClient(url!!.toHttpUrl()), store, secret, syncVersion)
 
     @Test
     fun `server speaks a tested sync version`() {
@@ -70,10 +73,15 @@ class TriliumServerIntegrationTest {
     @Test
     fun `every fingerprint the server made matches ours, and integrity check passes`() = runBlocking {
         seedVariedContent()
-        val store = ReferenceSyncStore()
+        val store = newStore()
 
         val result = engine(store).sync()
         assertEquals(SyncResult.Outcome.SUCCESS, result.outcome)
+
+        // Syncing again straight away has nothing to send.
+        val again = engine(store).sync()
+        assertEquals(SyncResult.Outcome.SUCCESS, again.outcome)
+        assertEquals(0, again.pushed)
 
         val mismatches = mutableListOf<String>()
         val checkedPerEntity = sortedMapOf<String, Int>()
@@ -95,7 +103,7 @@ class TriliumServerIntegrationTest {
     @Test
     fun `blobIds are the hash of their content, binary included`() = runBlocking {
         seedVariedContent()
-        val store = ReferenceSyncStore()
+        val store = newStore()
         engine(store).sync()
 
         val wrong = store.recordsOf("blobs").filter { (change, row) ->
@@ -106,7 +114,7 @@ class TriliumServerIntegrationTest {
 
     @Test
     fun `a note created on the phone is pushed and reads back through ETAPI`() = runBlocking {
-        val store = ReferenceSyncStore()
+        val store = newStore()
         val engine = engine(store)
         engine.sync()
 
@@ -125,7 +133,7 @@ class TriliumServerIntegrationTest {
 
     @Test
     fun `a server edit reaches the phone, and a competing offline edit is parked`() = runBlocking {
-        val store = ReferenceSyncStore()
+        val store = newStore()
         val engine = engine(store)
         val noteId = etapi.noteId(etapi.createNote("root", "Shared note", "text", "<p>v1</p>"))
         engine.sync()
@@ -154,6 +162,25 @@ class TriliumServerIntegrationTest {
         assertEquals("Desktop again", store.row("notes", noteId)!!["title"]!!.jsonPrimitive.content)
     }
 
+    @Test
+    fun `keeping the phone's version of a conflict overwrites the server`() = runBlocking {
+        val store = newStore()
+        val engine = engine(store)
+        val noteId = etapi.noteId(etapi.createNote("root", "Contested", "text", "<p>v1</p>"))
+        engine.sync()
+
+        etapi.patchNote(noteId, "Desktop says")
+        store.saveLocal("notes", JsonObject(store.row("notes", noteId)!! + ("title" to kotlinx.serialization.json.JsonPrimitive("Phone says"))))
+        assertEquals(SyncResult.Outcome.CONFLICTS_PENDING, engine.sync().outcome)
+
+        store.resolveKeepLocal("notes", noteId)
+        val after = engine.sync()
+
+        assertEquals(SyncResult.Outcome.SUCCESS, after.outcome)
+        assertEquals("Phone says", etapi.getNote(noteId)["title"]!!.jsonPrimitive.content)
+        assertEquals("Phone says", store.row("notes", noteId)!!["title"]!!.jsonPrimitive.content)
+    }
+
     /**
      * Trilium hashes an attachment it has just created before utcDateScheduledForErasureSince is
      * assigned, so the field reads "undefined"; once reloaded from the database it reads "null".
@@ -162,7 +189,8 @@ class TriliumServerIntegrationTest {
     private fun freshAttachmentHash(entityName: String, row: JsonObject): String? {
         if (entityName != "attachments" || row["utcDateScheduledForErasureSince"] !is JsonNull) return null
         val fields = listOf("attachmentId", "ownerId", "role", "mime", "title", "blobId").map { row[it]!!.jsonPrimitive.content } + "undefined"
-        return TriliumHashes.entityHash(fields, EntityHashing.truthy(row["isDeleted"]))
+        val deleted = row["isDeleted"]?.jsonPrimitive?.content.let { it != null && it != "0" && it != "false" && it != "null" }
+        return TriliumHashes.entityHash(fields, deleted)
     }
 
     /** Content that exercises every hashed entity type and the awkward values. */
@@ -183,7 +211,7 @@ class TriliumServerIntegrationTest {
         etapi.deleteNote(doomed)
     }
 
-    private fun createLocalNote(store: ReferenceSyncStore, noteId: String, title: String, html: String, parentNoteId: String) {
+    private suspend fun createLocalNote(store: TestSyncStore, noteId: String, title: String, html: String, parentNoteId: String) {
         val now = SyncAuth.utcTimestamp()
         val local = ZonedDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSSZ"))
         val bytes = html.toByteArray()
