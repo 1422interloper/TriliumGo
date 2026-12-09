@@ -8,7 +8,8 @@ with this file, this file wins until a real server proves otherwise.
 Trilium is AGPL-3.0. Trilium Go's sync code is written from these notes, not ported from Trilium or
 from other clients.
 
-Items marked **[verify]** have not yet been confirmed against a live server.
+Everything here not marked **[verify]** is checked against a real server by
+`scripts/trilium-it.sh` (see "Testing against a real server" at the end).
 
 ## 1. Versions
 
@@ -140,10 +141,15 @@ is written the way JavaScript turns a value into text:
 - any other null is written `null`
 - `|deleted` is appended when the row's `isDeleted` is set
 - **[verify]** for protected notes, whether the title is hashed encrypted (as stored) or decrypted
+- **Two valid attachment hashes.** When Trilium creates an attachment, the new object has no
+  `utcDateScheduledForErasureSince` property yet, so the field is written `undefined`. After a
+  restart the same row loads with `null` and hashes with `null`. Hashes are stored as received and
+  never recalculated, so both forms are valid. We write `null`, the form loaded from the database.
 
 **Blob hash** (not truncated) = `sha1b64(blobId + "|" + content + ["|" + textRepresentation])`.
 `content` is the stored bytes decoded as UTF-8. The `textRepresentation` part is only added when it
-is non-empty. **[verify]** that binary content (lossy UTF-8 decoding) matches the server byte for byte.
+is non-empty. Binary content goes through the same lossy UTF-8 decoding (invalid bytes become
+U+FFFD) and matches the server; this is tested with bytes 0 to 255 plus broken sequences.
 
 **blobId** = first 15 bytes of SHA-512 over the content, base64 (20 characters), with `+` replaced by
 `X` and `/` by `Y`.
@@ -175,8 +181,9 @@ After `POST /api/sync/finished`, call `GET /api/sync/check`. The answer is
 ## 9. Trilium Go additions
 
 - **Conflict parking:** before applying a pulled change, check whether we hold an *unsent* local
-  change to the same entity. If so, park the remote version for the conflict screen instead of
-  letting the newest timestamp win silently.
+  change to the same entity with a different hash. If so, park the remote version for the conflict
+  screen instead of letting the newest timestamp win silently. A parked entity is not pushed, and the
+  integrity check is skipped, until the user picks a version.
 - **Rows kept verbatim:** synced rows are stored exactly as received, and only the fields we query
   are indexed. A new server column then travels back unchanged instead of breaking the app.
 
@@ -184,13 +191,34 @@ After `POST /api/sync/finished`, call `GET /api/sync/check`. The answer is
 
 Repeat until there's nothing left to do (at most 50 rounds):
 
-login → push → pull → push → finished → integrity check
+login → pull → push → pull (only if something was pushed) → finished → integrity check
+
+Trilium's own client pushes first. We pull first: that way an unsent local edit meets the server's
+competing change while it is still unsent, and conflict parking can catch it. Pushing first would let
+the server settle it by timestamp before we ever saw the other side. The second pull just moves our
+cursor past the changes we pushed (the server leaves them out of our pull).
 
 Run it every 60 s while the app is open, and from WorkManager in the background.
 
 ## Open questions
 
-- [verify] Protected-note title hashing (section 7).
-- [verify] Hashing of binary blob content.
-- [verify] Whether `/api/sync/*` needs any header besides the session cookie (no CSRF token expected).
+- [verify] Protected-note title hashing (section 7). ETAPI cannot create protected notes, so the
+  test needs a protected note made over sync or in the web UI.
 - Encryption details for protected notes are left for the protected-session work.
+- Settled on 2026-12-10 against v0.108.0: binary blob hashing matches, and `/api/sync/*` needs only
+  the session cookie (no CSRF token or other header).
+
+## Testing against a real server
+
+`scripts/trilium-it.sh` starts a throwaway `triliumnext/trilium` container (Podman or Docker),
+creates an empty document and a password over HTTP, and runs the `:core:sync` tests with its
+address. `TriliumServerIntegrationTest` then:
+
+- seeds varied content through ETAPI (unicode and NFD titles, emoji, every attribute shape, a
+  cloned branch with a prefix, code, a binary file, an attachment, a revision, a deleted note)
+- pulls everything and recomputes every fingerprint and blobId the server made
+- pushes a note made on the phone and reads it back through ETAPI
+- edits a note on both sides and checks the conflict is parked, not overwritten
+
+Without the script, the test is skipped. `TRILIUM_VERSION=v0.107.2 scripts/trilium-it.sh` tests
+another server version.

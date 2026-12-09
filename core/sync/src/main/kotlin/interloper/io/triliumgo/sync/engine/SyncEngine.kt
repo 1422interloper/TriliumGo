@@ -11,8 +11,12 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /**
- * Runs Trilium's sync loop against one server: login, push, pull, push, finished, integrity check,
+ * Runs the sync loop against one server: login, pull, push, pull, finished, integrity check,
  * repeated until nothing is left (docs/sync-protocol.md section 10).
+ *
+ * Trilium's own client pushes first. We pull first so an unsent local edit meets the server's
+ * competing change while it is still unsent, and the store can park the conflict for the user
+ * instead of the newer timestamp silently winning on the server.
  *
  * @param documentSecret from the sync seed (kept in the Keystore by the app)
  * @param syncVersion the version to log in with: the server's own version, after the user has
@@ -54,16 +58,21 @@ public class SyncEngine(
             }
 
             val session = login()
-            val pushed1 = push(session)
-            val pull = pull(session)
-            val pushed2 = push(session)
+            val pulledBefore = pull(session)
+            val pushed = push(session)
+            // Moves the cursor past the changes we just pushed (the server skips them for us).
+            val pulledAfter = if (pushed > 0) pull(session) else ApplyResult()
             client.finished()
 
             totals = totals.copy(
                 rounds = rounds,
-                pushed = totals.pushed + pushed1 + pushed2,
-                pulled = totals.pulled + pull,
+                pushed = totals.pushed + pushed,
+                pulled = totals.pulled + pulledBefore + pulledAfter,
             )
+
+            // With conflicts parked, our side deliberately differs from the server's: skip the
+            // integrity check until the user has resolved them.
+            if (store.parkedConflictCount() > 0) break
 
             _progress.value = SyncProgress.Checking
             val check = checkIntegrity(sectorAttempts)
@@ -71,8 +80,13 @@ public class SyncEngine(
             if (!check.runAnotherRound) break
         }
 
-        val outcome = if (unresolved.isEmpty()) SyncResult.Outcome.SUCCESS else SyncResult.Outcome.DIVERGED
-        return totals.copy(outcome = outcome, unresolvedSectors = unresolved.toList())
+        val parked = store.parkedConflictCount()
+        val outcome = when {
+            unresolved.isNotEmpty() -> SyncResult.Outcome.DIVERGED
+            parked > 0 -> SyncResult.Outcome.CONFLICTS_PENDING
+            else -> SyncResult.Outcome.SUCCESS
+        }
+        return totals.copy(outcome = outcome, unresolvedSectors = unresolved.toList(), parkedConflicts = parked)
     }
 
     private suspend fun login(): LoginResponse {
@@ -188,6 +202,17 @@ public data class SyncResult(
     val pulled: ApplyResult = ApplyResult(),
     /** Sectors still different from the server after the maximum attempts. */
     val unresolvedSectors: List<Pair<String, String>> = emptyList(),
+    /** Conflicts waiting for the user (screen 14). */
+    val parkedConflicts: Int = 0,
 ) {
-    public enum class Outcome { SUCCESS, DIVERGED, NOT_CONVERGING }
+    public enum class Outcome {
+        SUCCESS,
+
+        /** Synced, except edits that conflict with the server; they wait for the user. */
+        CONFLICTS_PENDING,
+
+        /** Some sectors still differ from the server after the maximum attempts. */
+        DIVERGED,
+        NOT_CONVERGING,
+    }
 }

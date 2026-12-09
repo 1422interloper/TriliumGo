@@ -22,11 +22,15 @@ public interface SyncStore {
      * Local entity changes with local id greater than [afterId], oldest first, at most [limit].
      * Includes changes that came from the server (the engine filters those out); each record's
      * entity must be filled in (null only when erased), blob content as base64.
+     * Leaves out entities with a parked conflict: they wait until the user resolves it.
      */
     public suspend fun outgoingChanges(afterId: Long, limit: Int): List<OutgoingChange>
 
-    /** True if any synced local change has an id greater than [afterId]. */
+    /** True if any synced local change has an id greater than [afterId], parked conflicts excepted. */
     public suspend fun hasOutgoingChangesAfter(afterId: Long): Boolean
+
+    /** Number of conflicts parked for the user (remote change vs. unsent local edit). */
+    public suspend fun parkedConflictCount(): Int
 
     /**
      * Applies pulled [records] in one transaction, following docs/sync-protocol.md sections 5 and 9:

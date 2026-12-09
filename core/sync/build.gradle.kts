@@ -27,3 +27,11 @@ dependencies {
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.okhttp.mockwebserver)
 }
+
+// The real-server integration test runs only when scripts/trilium-it.sh passes a server address.
+tasks.test {
+    providers.gradleProperty("triliumItUrl").orNull?.let { systemProperty("trilium.it.url", it) }
+    providers.gradleProperty("triliumItPassword").orNull?.let { systemProperty("trilium.it.password", it) }
+    inputs.property("triliumItUrl", providers.gradleProperty("triliumItUrl").orElse(""))
+    testLogging { events("failed", "skipped"); showStandardStreams = providers.gradleProperty("triliumItUrl").isPresent; exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
+}

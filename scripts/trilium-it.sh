@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Runs the :core:sync tests against a throwaway Trilium server in Podman (or Docker).
+#
+#   scripts/trilium-it.sh            # Trilium v0.108.0
+#   TRILIUM_VERSION=v0.107.2 scripts/trilium-it.sh
+#   KEEP=1 scripts/trilium-it.sh     # leave the server running afterwards
+set -euo pipefail
+
+VERSION="${TRILIUM_VERSION:-v0.108.0}"
+IMAGE="docker.io/triliumnext/trilium:${VERSION}"
+NAME="trilium-go-it-$$"
+PASSWORD="it-password"
+ENGINE="$(command -v podman || command -v docker)"
+cd "$(dirname "$0")/.."
+
+cleanup() { [[ "${KEEP:-}" == 1 ]] || "$ENGINE" rm -f "$NAME" >/dev/null 2>&1 || true; }
+trap cleanup EXIT
+
+echo "Starting $IMAGE as $NAME"
+"$ENGINE" run -d --rm --name "$NAME" -p 127.0.0.1::8080 "$IMAGE" >/dev/null
+PORT="$("$ENGINE" port "$NAME" 8080 | head -1 | sed 's/.*://')"
+URL="http://127.0.0.1:${PORT}"
+
+for _ in $(seq 1 90); do
+  curl -sf "$URL/api/setup/status" >/dev/null && break
+  sleep 1
+done
+curl -sf "$URL/api/setup/status" >/dev/null || { echo "Server did not start"; "$ENGINE" logs "$NAME" | tail -30; exit 1; }
+
+# First-run setup: an empty document (no demo notes), then the password.
+curl -sf -X POST "$URL/api/setup/new-document?skipDemoDb" -H 'Content-Type: application/json' -d '{}'
+curl -s -o /dev/null -X POST "$URL/set-password" --data-urlencode "password1=$PASSWORD" --data-urlencode "password2=$PASSWORD"
+echo "Trilium $VERSION ready at $URL"
+
+./gradlew :core:sync:test --console=plain --rerun-tasks \
+  -PtriliumItUrl="$URL" -PtriliumItPassword="$PASSWORD" "$@"
+
+[[ "${KEEP:-}" == 1 ]] && echo "Server left running: $URL (password $PASSWORD); stop with: $ENGINE rm -f $NAME"

@@ -40,7 +40,7 @@ class SyncEngineTest {
     private fun engine() = SyncEngine(SyncHttpClient(server.url("/")), store, documentSecret = "secret", syncVersion = 41)
 
     @Test
-    fun `one round pushes, pulls, finishes and checks in Trilium's order`() = runTest {
+    fun `one round pulls, pushes, pulls again, finishes and checks`() = runTest {
         store.addLocal(record("mine1", instanceId = "myInstance12"))
         fakeServer.maxEntityChangeId = 11
         fakeServer.pages += """{"entityChanges":[${recordJson("srv1", 11)}],"lastEntityChangeId":11,"outstandingPullCount":0}"""
@@ -52,7 +52,7 @@ class SyncEngineTest {
         assertEquals(1, result.pushed)
         assertEquals(1, result.pulled.applied)
         assertEquals(
-            listOf("POST /api/login/sync", "PUT /api/sync/update", "GET /api/sync/changed", "POST /api/sync/finished", "GET /api/sync/check"),
+            listOf("POST /api/login/sync", "GET /api/sync/changed", "PUT /api/sync/update", "GET /api/sync/changed", "POST /api/sync/finished", "GET /api/sync/check"),
             fakeServer.calls,
         )
         assertEquals(listOf("mine1"), fakeServer.pushed.map { it.entityChange.entityId })
@@ -180,6 +180,7 @@ private class InMemoryStore : SyncStore {
     override suspend fun setLastSyncedPush(id: Long) { lastPush = id }
     override suspend fun outgoingChanges(afterId: Long, limit: Int) = local.filter { it.localId > afterId }.take(limit)
     override suspend fun hasOutgoingChangesAfter(afterId: Long) = local.any { it.localId > afterId }
+    override suspend fun parkedConflictCount() = 0
 
     override suspend fun applyIncoming(records: List<EntityChangeRecord>, senderInstanceId: String, newPullCursor: Long): ApplyResult {
         applied += records
