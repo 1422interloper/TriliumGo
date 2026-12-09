@@ -49,6 +49,9 @@ room {
 }
 
 dependencies {
+    // Trilium sync protocol (pure JVM module)
+    implementation(project(":core:sync"))
+
     // AndroidX core
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)

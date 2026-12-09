@@ -24,3 +24,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "TriliumGo"
 include(":app")
+include(":core:sync")
