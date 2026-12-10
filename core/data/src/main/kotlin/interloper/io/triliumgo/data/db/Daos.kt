@@ -116,8 +116,10 @@ public interface NoteDao {
                   (SELECT COUNT(*) FROM branches c WHERE c.parentNoteId = n.noteId AND c.isDeleted = 0) AS childCount
            FROM branches b JOIN notes n ON n.noteId = b.noteId
            WHERE b.parentNoteId = :parentNoteId AND b.isDeleted = 0 AND n.isDeleted = 0
+             AND n.noteId != '_hidden'
            ORDER BY b.notePosition""",
     )
+    /** Children of [parentNoteId], leaving out Trilium's internal "_hidden" subtree as the desktop does. */
     public fun children(parentNoteId: String): Flow<List<TreeItem>>
 
     @Query("SELECT * FROM notes WHERE noteId = :noteId AND isDeleted = 0")
@@ -125,4 +127,11 @@ public interface NoteDao {
 
     @Query("SELECT * FROM attributes WHERE noteId = :noteId AND isDeleted = 0 ORDER BY position")
     public fun attributes(noteId: String): Flow<List<AttributeEntity>>
+
+    /** A note's stored content (encrypted while the note is protected). */
+    @Query("SELECT content FROM blobs WHERE blobId = :blobId")
+    public fun blobContent(blobId: String): Flow<ByteArray?>
+
+    @Query("SELECT COUNT(*) FROM notes WHERE isDeleted = 0")
+    public fun noteCount(): Flow<Int>
 }

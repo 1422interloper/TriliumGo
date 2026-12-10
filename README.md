@@ -6,16 +6,21 @@ The app joins your Trilium server the same way the desktop app does, through Tri
 
 ## Status
 
-Early. The sync layer and the local database work against a real Trilium server and have tests. The app itself is still a shell: there are no note screens yet, and protected notes can't be opened yet.
+Early, and read-only for now. You can connect to your server, sync everything to the phone, browse the note tree and read text and code notes, with the app syncing in the background. Editing, protected notes and the other note types come next.
 
 | Part | State |
 |---|---|
 | Sync protocol (`core/sync`) | Done and tested against Trilium v0.108.0 |
 | Local database (`core/data`) | Done: Room store that passes the same tests as the sync layer's reference store |
-| Protected notes | Planned |
-| Note screens | Planned |
+| Connect and first sync | Done. The password is used once; the sync secret is encrypted with a key held in the Android Keystore |
+| Background sync | Every 15 minutes while online, when the app opens, and on pull-to-refresh |
+| Note tree and reading | Text (rendered HTML) and code notes; other types show a notice |
+| Editing and creating notes | Next |
+| Protected notes | Planned. They show as locked |
 
-Trilium Go is tested with Trilium v0.108.0, which uses sync version 41. If your server reports a different sync version, the app will warn you and let you decide whether to try it.
+Trilium Go is tested with Trilium v0.108.0, which uses sync version 41. If your server reports a different sync version, the app warns you and lets you decide whether to connect anyway.
+
+Plain `http://` servers are allowed, because many Trilium servers run on a home network without TLS. The connect screen warns you when a server outside your local network uses plain HTTP. Android backups leave out your notes and the sync secret, so a restored phone simply connects and syncs again.
 
 ## Layout
 
@@ -39,10 +44,10 @@ You need a recent Android Studio (the project uses AGP 9.5) and JDK 17 or newer.
 
 ## Tests
 
-The unit tests run on the JVM in a few seconds, with no device or emulator (the database tests use Robolectric):
+The unit tests run on the JVM in a few seconds, with no device or emulator (the database and screen tests use Robolectric):
 
 ```sh
-./gradlew :core:sync:test :core:data:testDebugUnitTest
+./gradlew :core:sync:test :core:data:testDebugUnitTest :app:testDebugUnitTest
 ```
 
 Both stores, the in-memory reference store in `core/sync` and the Room store in `core/data`, run the same shared tests from `core/sync/src/testFixtures`. A behaviour change goes into the reference store and the contract first, and the Room store has to follow.
@@ -53,7 +58,7 @@ To test against a real server, install Podman or Docker and run:
 scripts/trilium-it.sh
 ```
 
-The script starts a disposable `triliumnext/trilium` container, creates an empty document with a password, and runs the tests against it, once with each store. The server tests fill it with awkward content (accented and emoji titles, a binary file, attachments, revisions, a deleted note), sync it to the phone side, and recompute every hash the server made. They also push a note from the phone side and edit the same note on both sides to check that the conflict is held for the user. The container is removed at the end.
+The script starts a disposable `triliumnext/trilium` container, creates an empty document with a password, and runs the tests against it: the sync scenarios once with each store, then the app's own connect, sync and browse path. The server tests fill it with awkward content (accented and emoji titles, a binary file, attachments, revisions, a deleted note), sync it to the phone side, and recompute every hash the server made. They also push a note from the phone side and edit the same note on both sides to check that the conflict is held for the user. The container is removed at the end.
 
 ```sh
 TRILIUM_VERSION=v0.107.0 scripts/trilium-it.sh   # another server version

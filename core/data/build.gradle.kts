@@ -53,7 +53,7 @@ room {
 dependencies {
     coreLibraryDesugaring(libs.desugar.jdk.libs)
     api(project(":core:sync"))
-    implementation(libs.androidx.room.runtime)
+    api(libs.androidx.room.runtime) // TriliumDatabase (a RoomDatabase) is public API
     implementation(libs.androidx.room.ktx)
     ksp(libs.androidx.room.compiler)
 

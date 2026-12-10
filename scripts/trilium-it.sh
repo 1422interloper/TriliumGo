@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the sync and database tests against a throwaway Trilium server in Podman (or Docker).
+# Runs the sync, database and app tests against a throwaway Trilium server in Podman (or Docker).
 #
 #   scripts/trilium-it.sh            # Trilium v0.108.0
 #   IT_ONLY=1 scripts/trilium-it.sh  # only the real-server tests (what CI runs)
@@ -36,12 +36,13 @@ echo "Trilium $VERSION ready at $URL"
 ARGS=(-PtriliumItUrl="$URL" -PtriliumItPassword="$PASSWORD")
 [[ "${IT_ONLY:-}" == 1 ]] && ARGS+=(-PtriliumItOnly)
 # --rerun reruns just the test tasks (not code generation) even if nothing else changed.
-./gradlew :core:sync:test --rerun :core:data:testDebugUnitTest --rerun --console=plain "${ARGS[@]}" "$@"
+./gradlew :core:sync:test --rerun :core:data:testDebugUnitTest --rerun :app:testDebugUnitTest --rerun --console=plain "${ARGS[@]}" "$@"
 
 # The server tests skip themselves without a server; here every one of them must have run.
 for RESULT in \
   core/sync/build/test-results/test/TEST-interloper.io.triliumgo.sync.testing.ReferenceStoreServerTest.xml \
-  core/data/build/test-results/testDebugUnitTest/TEST-interloper.io.triliumgo.data.RoomStoreServerTest.xml; do
+  core/data/build/test-results/testDebugUnitTest/TEST-interloper.io.triliumgo.data.RoomStoreServerTest.xml \
+  app/build/test-results/testDebugUnitTest/TEST-interloper.io.triliumgo.sync.AppServerTest.xml; do
   if [[ ! -f "$RESULT" ]] || ! grep -q 'skipped="0"' "$RESULT"; then
     echo "$(basename "$RESULT") did not run against the server"; exit 1
   fi
