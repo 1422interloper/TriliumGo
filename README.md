@@ -6,7 +6,7 @@ The app joins your Trilium server the same way the desktop app does, through Tri
 
 ## Status
 
-Early, and read-only for now. You can connect to your server, sync everything to the phone, browse the note tree and read text and code notes, with the app syncing in the background. Editing, protected notes and the other note types come next.
+Early. You can connect to your server, sync everything to the phone, browse the note tree, and read, edit and create text and code notes, with the app syncing in the background. Protected notes and the other note types come next.
 
 | Part | State |
 |---|---|
@@ -15,7 +15,8 @@ Early, and read-only for now. You can connect to your server, sync everything to
 | Connect and first sync | Done. The password is used once; the sync secret is encrypted with a key held in the Android Keystore |
 | Background sync | Every 15 minutes while online, when the app opens, and on pull-to-refresh |
 | Note tree and reading | Text (rendered HTML) and code notes; other types show a notice |
-| Editing and creating notes | Next |
+| Editing and creating notes | Text and code notes, saved as you type. Simple formatting (headings, bold, italic, underline, strikethrough, code, lists, links) uses a formatted editor; notes with anything richer, such as tables or images, open as HTML source so nothing gets lost |
+| Edit conflicts | If a note changed on the server while you edited it offline, you choose which version to keep, and the other is saved as a revision |
 | Protected notes | Planned. They show as locked |
 
 Trilium Go is tested with Trilium v0.108.0, which uses sync version 41. If your server reports a different sync version, the app warns you and lets you decide whether to connect anyway.

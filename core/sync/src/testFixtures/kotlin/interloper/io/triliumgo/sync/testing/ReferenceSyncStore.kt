@@ -106,12 +106,25 @@ class ReferenceSyncStore(
         }
     }
 
-    override suspend fun sectorHashes(): Map<String, Map<String, String>> =
-        TriliumHashes.sectorHashes(
+    override suspend fun sectorHashes(): Map<String, Map<String, String>> {
+        eraseUnusedBlobs()
+        return TriliumHashes.sectorHashes(
             changes.values.filter { it.change.isSynced }.map {
                 TriliumHashes.HashRow(it.change.entityName, it.change.entityId, it.change.hash, it.change.isErased)
             },
         )
+    }
+
+    private fun eraseUnusedBlobs() {
+        val used = rows.filterKeys { it.entityName in BLOB_OWNERS }.values.mapNotNull(::blobIdOf).toMutableSet()
+        parked.values.mapNotNullTo(used) { it.entity?.let(::blobIdOf) }
+        rows.keys.filter { it.entityName == "blobs" && it.entityId !in used }.forEach {
+            rows.remove(it)
+            changes.remove(it)
+        }
+    }
+
+    private fun blobIdOf(row: JsonObject): String? = (row["blobId"] as? JsonPrimitive)?.contentOrNull
 
     override suspend fun requeueSector(entityName: String, sector: String) {
         changes.keys.filter { it.entityName == entityName && it.entityId.startsWith(sector) }.forEach { requeue(it) }
@@ -179,6 +192,9 @@ class ReferenceSyncStore(
             val content = (row["content"] as? JsonPrimitive)?.contentOrNull ?: return ByteArray(0)
             return Base64.getDecoder().decode(content)
         }
+
+        /** Tables whose rows point at a blob. */
+        val BLOB_OWNERS = setOf("notes", "attachments", "revisions")
 
         fun blobHash(row: JsonObject): String = TriliumHashes.blobHash(
             row["blobId"]!!.jsonPrimitive.content,

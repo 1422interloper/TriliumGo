@@ -67,6 +67,60 @@ internal interface SyncDao {
     @Query("DELETE FROM blobs WHERE blobId = :blobId")
     suspend fun deleteBlob(blobId: String)
 
+    @Query("SELECT blobId FROM blobs")
+    suspend fun blobIds(): List<String>
+
+    @Query("DELETE FROM blobs WHERE blobId IN (:blobIds)")
+    suspend fun deleteBlobs(blobIds: List<String>)
+
+    @Query("DELETE FROM entity_changes WHERE entityName = 'blobs' AND entityId IN (:blobIds)")
+    suspend fun deleteBlobChanges(blobIds: List<String>)
+
+    /**
+     * The text after `"blobId":"` in every row that can point at a blob (notes, attachments,
+     * revisions, parked server versions); cut at the closing quote to get the id. Rows are stored as
+     * compact JSON, and inside a JSON string that sequence would have escaped quotes, so only the
+     * real key matches. Cheaper than parsing every row.
+     */
+    @Query(
+        """SELECT substr(json, instr(json, '"blobId":"') + 10, 64) FROM sync_rows
+        WHERE entityName IN ('notes', 'attachments', 'revisions') AND instr(json, '"blobId":"') > 0
+        UNION ALL
+        SELECT substr(remoteEntity, instr(remoteEntity, '"blobId":"') + 10, 64) FROM parked_conflicts
+        WHERE instr(remoteEntity, '"blobId":"') > 0""",
+    )
+    suspend fun blobReferences(): List<String>
+
+    /** Whether any row that can point at a blob contains [needle] (`"blobId":"<id>"`). */
+    @Query(
+        """SELECT EXISTS(SELECT 1 FROM sync_rows WHERE entityName IN ('notes', 'attachments', 'revisions') AND instr(json, :needle) > 0)
+        OR EXISTS(SELECT 1 FROM parked_conflicts WHERE instr(remoteEntity, :needle) > 0)""",
+    )
+    suspend fun isBlobReferenced(needle: String): Boolean
+
+    /** Rows of [entityName] containing [needle], e.g. `"noteId":"abc"`; callers re-check the parsed row. */
+    @Query("SELECT json FROM sync_rows WHERE entityName = :entityName AND instr(json, :needle) > 0")
+    suspend fun rowsContaining(entityName: String, needle: String): List<String>
+
+    @Query(
+        """SELECT COALESCE(MAX(notePosition), 0) FROM branches
+        WHERE parentNoteId = :parentNoteId AND isDeleted = 0 AND noteId != '_hidden'""",
+    )
+    suspend fun maxChildPosition(parentNoteId: String): Int
+
+    @Query(
+        """SELECT COALESCE(MIN(notePosition), 0) FROM branches
+        WHERE parentNoteId = :parentNoteId AND isDeleted = 0 AND noteId != '_hidden'""",
+    )
+    suspend fun minChildPosition(parentNoteId: String): Int
+
+    /** Trilium's isLabelTruthy, for the note's own labels: present, and not set to "false". */
+    @Query(
+        """SELECT EXISTS(SELECT 1 FROM attributes WHERE noteId = :noteId AND type = 'label' AND name = :name
+        AND isDeleted = 0 AND value != 'false')""",
+    )
+    suspend fun hasTruthyLabel(noteId: String, name: String): Boolean
+
     // ---- projections ----
 
     @Upsert

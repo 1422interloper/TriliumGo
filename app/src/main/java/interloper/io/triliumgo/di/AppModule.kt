@@ -13,15 +13,25 @@ import interloper.io.triliumgo.account.AccountRepository
 import interloper.io.triliumgo.account.DefaultAccountRepository
 import interloper.io.triliumgo.data.db.NoteDao
 import interloper.io.triliumgo.data.db.TriliumDatabase
+import interloper.io.triliumgo.data.edit.NoteWriter
 import interloper.io.triliumgo.data.sync.RoomSyncStore
 import interloper.io.triliumgo.security.KeystoreSecretStore
 import interloper.io.triliumgo.security.SecretStore
 import interloper.io.triliumgo.sync.SyncManager
 import interloper.io.triliumgo.sync.SyncScheduler
 import interloper.io.triliumgo.sync.WorkManagerSyncScheduler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
+import javax.inject.Qualifier
 import javax.inject.Singleton
+
+/** Work that must outlive any screen: syncs, and saves started as an editor closes. */
+@Qualifier
+@Retention(AnnotationRetention.BINARY)
+annotation class ApplicationScope
 
 private val Context.settings: DataStore<Preferences> by preferencesDataStore(name = "settings")
 
@@ -44,6 +54,12 @@ object AppModule {
     fun syncStore(database: TriliumDatabase): RoomSyncStore = RoomSyncStore(database)
 
     @Provides @Singleton
+    fun noteWriter(database: TriliumDatabase, store: RoomSyncStore): NoteWriter = NoteWriter(database, store)
+
+    @Provides @Singleton @ApplicationScope
+    fun applicationScope(): CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    @Provides @Singleton
     fun httpClient(): OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         // The first pull can return large pages; give them time on a slow connection.
@@ -58,6 +74,10 @@ object AppModule {
     fun syncScheduler(@ApplicationContext context: Context): SyncScheduler = WorkManagerSyncScheduler(context)
 
     @Provides @Singleton
-    fun syncManager(accounts: AccountRepository, store: RoomSyncStore, httpClient: OkHttpClient): SyncManager =
-        SyncManager(accounts, store, httpClient)
+    fun syncManager(
+        accounts: AccountRepository,
+        store: RoomSyncStore,
+        httpClient: OkHttpClient,
+        @ApplicationScope scope: CoroutineScope,
+    ): SyncManager = SyncManager(accounts, store, httpClient, scope = scope)
 }

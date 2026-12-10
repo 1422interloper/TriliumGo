@@ -122,7 +122,7 @@ internal object RowMapping {
     fun JsonObject.text(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
 
     /** SQLite booleans arrive as 0/1; be lenient about true/false too. */
-    private fun JsonObject.flag(key: String): Boolean = when (text(key)) {
+    fun JsonObject.flag(key: String): Boolean = when (text(key)) {
         "1", "true" -> true
         else -> false
     }

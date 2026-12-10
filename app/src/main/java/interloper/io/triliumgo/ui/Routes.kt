@@ -15,3 +15,14 @@ data class TreeRoute(val noteId: String = "root", val title: String? = null) : N
 
 @Serializable
 data class NoteRoute(val noteId: String) : NavKey
+
+@Serializable
+data class EditorRoute(val noteId: String) : NavKey
+
+/** A new note under [parentNoteId]; [parentTitle] is shown as where it goes. */
+@Serializable
+data class NewNoteRoute(val parentNoteId: String, val parentTitle: String) : NavKey
+
+/** Edits that clash with the server, one at a time. */
+@Serializable
+data object ConflictsRoute : NavKey

@@ -42,6 +42,7 @@ ARGS=(-PtriliumItUrl="$URL" -PtriliumItPassword="$PASSWORD")
 for RESULT in \
   core/sync/build/test-results/test/TEST-interloper.io.triliumgo.sync.testing.ReferenceStoreServerTest.xml \
   core/data/build/test-results/testDebugUnitTest/TEST-interloper.io.triliumgo.data.RoomStoreServerTest.xml \
+  core/data/build/test-results/testDebugUnitTest/TEST-interloper.io.triliumgo.data.edit.NoteWriterServerTest.xml \
   app/build/test-results/testDebugUnitTest/TEST-interloper.io.triliumgo.sync.AppServerTest.xml; do
   if [[ ! -f "$RESULT" ]] || ! grep -q 'skipped="0"' "$RESULT"; then
     echo "$(basename "$RESULT") did not run against the server"; exit 1

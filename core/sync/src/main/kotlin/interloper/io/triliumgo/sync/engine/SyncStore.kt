@@ -40,7 +40,15 @@ public interface SyncStore {
      */
     public suspend fun applyIncoming(records: List<EntityChangeRecord>, senderInstanceId: String, newPullCursor: Long): ApplyResult
 
-    /** Sector hashes of local synced entity changes (TriliumHashes.sectorHashes). */
+    /**
+     * Sector hashes of local synced entity changes (TriliumHashes.sectorHashes).
+     *
+     * First purges blobs that no note, attachment or revision refers to, row and entity change
+     * together, as Trilium's eraseUnusedBlobs does before every hash computation. Every save makes a
+     * new blob, and the server drops the old one without an erased change, so a store that kept
+     * them would never match the server's blob sectors. A blob only a parked server version refers
+     * to is kept: the user may still choose that version.
+     */
     public suspend fun sectorHashes(): Map<String, Map<String, String>>
 
     /** Re-queues every local entity change of one sector so it's sent again, stamped as ours. */

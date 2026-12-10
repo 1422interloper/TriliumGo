@@ -23,6 +23,9 @@ import interloper.io.triliumgo.account.AccountRepository
 import interloper.io.triliumgo.sync.SyncScheduler
 import interloper.io.triliumgo.ui.connect.ConnectScreen
 import interloper.io.triliumgo.ui.firstsync.FirstSyncScreen
+import interloper.io.triliumgo.ui.conflict.ConflictsScreen
+import interloper.io.triliumgo.ui.edit.EditorScreen
+import interloper.io.triliumgo.ui.edit.NewNoteScreen
 import interloper.io.triliumgo.ui.note.NoteScreen
 import interloper.io.triliumgo.ui.tree.TreeScreen
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -78,10 +81,29 @@ fun AppRoot(viewModel: AppViewModel = hiltViewModel()) {
                     onOpenChildren = { noteId, title -> backStack.add(TreeRoute(noteId, title)) },
                     onReconnect = { url -> backStack.replaceAll(ConnectRoute(url)) },
                     onDisconnected = { backStack.replaceAll(ConnectRoute()) },
+                    onNewNote = { parentId, parentTitle -> backStack.add(NewNoteRoute(parentId, parentTitle)) },
+                    onOpenConflicts = { backStack.add(ConflictsRoute) },
                 )
             }
             entry<NoteRoute> { route ->
-                NoteScreen(noteId = route.noteId, onBack = { backStack.removeLastOrNull() })
+                NoteScreen(noteId = route.noteId, onBack = { backStack.removeLastOrNull() }, onEdit = { backStack.add(EditorRoute(route.noteId)) })
+            }
+            entry<EditorRoute> { route ->
+                EditorScreen(noteId = route.noteId, onClose = { backStack.removeLastOrNull() })
+            }
+            entry<NewNoteRoute> { route ->
+                NewNoteScreen(
+                    route = route,
+                    onClose = { backStack.removeLastOrNull() },
+                    // The new note opens straight in the editor; back from there returns to the tree.
+                    onCreated = { noteId ->
+                        backStack.removeLastOrNull()
+                        backStack.add(EditorRoute(noteId))
+                    },
+                )
+            }
+            entry<ConflictsRoute> {
+                ConflictsScreen(onDone = { backStack.removeLastOrNull() })
             }
         },
     )
