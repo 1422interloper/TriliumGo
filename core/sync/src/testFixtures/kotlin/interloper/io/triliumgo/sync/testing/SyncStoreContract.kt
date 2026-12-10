@@ -16,6 +16,7 @@ import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -222,6 +223,26 @@ abstract class SyncStoreContract {
         val empty = blob("emptyBlob123", null)
         store.applyIncoming(listOf(remote("blobs", "emptyBlob123", empty, hash = "h")), server, 1)
         assertEquals(JsonNull, store.row("blobs", "emptyBlob123")!!["content"])
+    }
+
+    @Test
+    fun `blobs nothing refers to are purged before the fingerprints`() = runTest {
+        val store = newStore()
+        listOf("blobForNote1", "blobForAtt01", "blobOrphan01", "blobParked01").forEach { store.saveLocal("blobs", blob(it, null)) }
+        store.saveLocal("notes", JsonObject(note("used", "Used") + ("blobId" to JsonPrimitive("blobForNote1"))))
+        store.saveLocal("attachments", buildJsonObject { put("attachmentId", "att1"); put("ownerId", "used"); put("blobId", "blobForAtt01") })
+        // An unsent local edit meets a server version pointing at another blob: parked, so that blob stays.
+        store.saveLocal("notes", note("n1", "Mine"))
+        store.applyIncoming(listOf(remote(JsonObject(note("n1", "Theirs") + ("blobId" to JsonPrimitive("blobParked01"))), later)), server, 1)
+        assertEquals(1, store.parkedConflictCount())
+
+        val blobSectors = store.sectorHashes().getValue("blobs")
+
+        assertNull(store.row("blobs", "blobOrphan01"))
+        assertTrue(store.recordsOf("blobs").none { it.first.entityId == "blobOrphan01" })
+        listOf("blobForNote1", "blobForAtt01", "blobParked01").forEach { assertNotNull(it, store.row("blobs", it)) }
+        val kept = store.recordsOf("blobs").map { (c, _) -> TriliumHashes.HashRow(c.entityName, c.entityId, c.hash, c.isErased) }
+        assertEquals(TriliumHashes.sectorHashes(kept).getValue("blobs"), blobSectors)
     }
 
     @Test

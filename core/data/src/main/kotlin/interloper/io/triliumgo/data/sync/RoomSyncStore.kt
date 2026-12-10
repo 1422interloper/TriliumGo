@@ -60,7 +60,7 @@ public class RoomSyncStore(
             val instanceId = instanceId()
             val lastPush = lastSyncedPush()
             val now = SyncAuth.utcTimestamp(clock)
-            val known = records.mapNotNull { it.entityChange.changeId }.chunked(500).flatMapTo(HashSet()) { dao.knownChangeIds(it) }
+            val known = records.mapNotNull { it.entityChange.changeId }.chunked(SQL_CHUNK).flatMapTo(HashSet()) { dao.knownChangeIds(it) }
             var result = ApplyResult()
 
             for (record in records) {
@@ -101,8 +101,29 @@ public class RoomSyncStore(
             result
         }
 
-    override suspend fun sectorHashes(): Map<String, Map<String, String>> =
+    override suspend fun sectorHashes(): Map<String, Map<String, String>> = db.withTransaction {
+        eraseUnusedBlobs()
         TriliumHashes.sectorHashes(dao.hashRows().map { TriliumHashes.HashRow(it.entityName, it.entityId, it.hash, it.isErased) })
+    }
+
+    /**
+     * Deletes [blobId] and its entity change if nothing refers to it any more, as Trilium does when
+     * content is replaced. The change is removed, not marked erased: the server does the same with
+     * its copy, so a blob replaced before it was ever sent is never sent at all.
+     */
+    public suspend fun deleteBlobIfUnused(blobId: String): Unit = db.withTransaction {
+        if (dao.isBlobReferenced("\"blobId\":\"$blobId\"")) return@withTransaction
+        dao.deleteBlob(blobId)
+        dao.deleteBlobChanges(listOf(blobId))
+    }
+
+    private suspend fun eraseUnusedBlobs() {
+        val used = dao.blobReferences().mapTo(HashSet()) { it.substringBefore('"') }
+        dao.blobIds().filterNot { it in used }.chunked(SQL_CHUNK).forEach {
+            dao.deleteBlobs(it)
+            dao.deleteBlobChanges(it)
+        }
+    }
 
     override suspend fun requeueSector(entityName: String, sector: String): Unit = db.withTransaction {
         val instanceId = instanceId()
@@ -135,6 +156,12 @@ public class RoomSyncStore(
 
     /** The row in its wire shape, or null if there is none (or it was erased). */
     public suspend fun row(entityName: String, entityId: String): JsonObject? = wireRow(entityName, entityId)
+
+    /** The note's revisions (rows in Trilium's shape), oldest first. */
+    public suspend fun revisions(noteId: String): List<JsonObject> =
+        dao.rowsContaining("revisions", "\"noteId\":\"$noteId\"").map(RowMapping::parse)
+            .filter { it.text("noteId") == noteId }
+            .sortedBy { it.text("utcDateCreated") }
 
     /** Conflicts waiting for the user: our version and the server's, side by side. */
     public suspend fun parkedConflicts(): List<ParkedConflict> = db.withTransaction {
@@ -241,6 +268,9 @@ public class RoomSyncStore(
         const val INSTANCE_ID = "instanceId"
         const val LAST_PULL = "lastSyncedPull"
         const val LAST_PUSH = "lastSyncedPush"
+
+        /** Below SQLite's 999 bound-parameter limit on older Android versions. */
+        const val SQL_CHUNK = 500
     }
 }
 

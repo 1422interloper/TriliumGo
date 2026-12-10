@@ -177,6 +177,14 @@ After `POST /api/sync/finished`, call `GET /api/sync/check`. The answer is
   3. re-queue that sector locally too
   4. run another round
 - Give up on a sector after 3 attempts, and on the run after 50 rounds.
+- **Purge unused blobs first.** Before computing sector hashes, the server deletes every blob that
+  no note, attachment or revision points at, and deletes its entity change outright (no erased
+  marker): `eraseUnusedBlobs()` in `services/erase.ts`, called from `getEntityHashes()`. Every content
+  save creates a new blob, so after an edit on either side the old blob is gone from the server's
+  blob sectors. A client must purge the same way before its own hashes, or its blob sectors never
+  match again and every run ends `DIVERGED`. We also keep blobs that only a parked server version
+  points at, because the user may still choose that version (and we skip the check while anything is
+  parked anyway).
 
 ## 9. Trilium Go additions
 
@@ -194,7 +202,39 @@ After `POST /api/sync/finished`, call `GET /api/sync/check`. The answer is
 - **Rows kept verbatim:** synced rows are stored exactly as received, and only the fields we query
   are indexed. A new server column then travels back unchanged instead of breaking the app.
 
-## 10. Sync loop
+## 10. Writing notes on the phone
+
+`NoteWriter` (core/data) writes rows the way Trilium's own code does, so the server takes them as
+its own:
+
+- **Exact columns.** A synced row with a column the server's table doesn't have is skipped. The
+  server only logs it (`sync_update.ts`), so the edit is lost and the client never hears about it.
+  Rows are built from `assets/schema.sql`:
+  - notes: noteId, title, isProtected, type, mime, blobId, isDeleted, deleteId, dateCreated,
+    dateModified, utcDateCreated, utcDateModified
+  - branches: branchId, noteId, parentNoteId, notePosition, prefix, isExpanded, isDeleted,
+    deleteId, utcDateModified
+  - revisions: revisionId, noteId, type, mime, title, description, source, isProtected, blobId,
+    utcDateLastEdited, utcDateCreated, utcDateModified, dateLastEdited, dateCreated
+  - blobs: blobId, content (base64 on the wire), textRepresentation, dateModified, utcDateModified
+- **Dates:** UTC as `2026-12-10 09:00:00.000Z`, local as `2026-12-10 10:00:00.000+0100`.
+- **Content** goes into a new blob whose id is the content hash. The old blob is then deleted with
+  its entity change if nothing else uses it (`deleteBlobIfNotUsed`), so a blob replaced before the
+  next sync is never sent at all.
+- **New notes:** a 12-character random id; the branch id is always `<parentNoteId>_<noteId>`;
+  the position is 10 after the last sibling (ignoring `_hidden`), or 10 before the first when the
+  parent has `#newNotesOnTop`. Sent as blob, then note, then branch.
+- **Revisions** follow `saveRevisionIfNeeded`: before a content change, snapshot the note unless it
+  is younger than the `revisionSnapshotTimeInterval` option (600 s by default), already has a revision
+  from within that interval, is a file or image, or has `#disableVersioning`. A revision shares the
+  note's blobId rather than copying content. Trilium also checks inherited labels and trims old
+  revisions to `revisionSnapshotNumberLimit`; we don't do either yet.
+- **Clashes:** a save names the blob the editor started from. If the note holds another one by
+  then, nothing is written and the user chooses; the losing version is kept as a revision, as
+  Trilium v0.108 does with its own save conflicts.
+- Protected notes aren't written: their title and content need the protected-session key.
+
+## 11. Sync loop
 
 Repeat until there's nothing left to do (at most 50 rounds):
 

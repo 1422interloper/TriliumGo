@@ -15,7 +15,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -80,17 +82,18 @@ class NoteViewModel @AssistedInject constructor(
 fun NoteScreen(
     noteId: String,
     onBack: () -> Unit,
+    onEdit: () -> Unit,
     viewModel: NoteViewModel = hiltViewModel<NoteViewModel, NoteViewModel.Factory>(key = noteId) { it.create(noteId) },
 ) {
     val note by viewModel.note.collectAsStateWithLifecycle()
     val attributes by viewModel.attributes.collectAsStateWithLifecycle()
     val content by viewModel.content.collectAsStateWithLifecycle()
-    NoteContent(note, attributes, content, onBack)
+    NoteContent(note, attributes, content, onBack, onEdit)
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun NoteContent(note: NoteEntity?, attributes: List<AttributeEntity>, content: String?, onBack: () -> Unit) {
+fun NoteContent(note: NoteEntity?, attributes: List<AttributeEntity>, content: String?, onBack: () -> Unit, onEdit: () -> Unit = {}) {
     val title = when {
         note == null -> ""
         note.isProtected -> "Protected note"
@@ -102,6 +105,16 @@ fun NoteContent(note: NoteEntity?, attributes: List<AttributeEntity>, content: S
                 title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
             )
+        },
+        floatingActionButton = {
+            if (note != null && isEditable(note) && content != null) {
+                ExtendedFloatingActionButton(
+                    onClick = onEdit,
+                    icon = { Icon(Icons.Filled.Edit, null) },
+                    text = { Text("Edit") },
+                    modifier = Modifier.testTag("edit"),
+                )
+            }
         },
     ) { padding ->
         LazyColumn(
@@ -158,6 +171,9 @@ internal fun renderHtml(html: String): AnnotatedString {
     val text = AnnotatedString.fromHtml(html)
     return text.subSequence(0, text.text.trimEnd().length)
 }
+
+/** Text and code notes can be edited on the phone, unless protected. */
+internal fun isEditable(note: NoteEntity): Boolean = !note.isProtected && (note.type == "text" || note.type == "code")
 
 internal fun attributeLabel(attribute: AttributeEntity): String {
     val sigil = if (attribute.type == "relation") "~" else "#"

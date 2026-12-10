@@ -34,6 +34,10 @@ class EtapiTestClient(baseUrl: String, password: String) {
         call("PUT", "notes/$noteId/content", bytes.toRequestBody("application/octet-stream".toMediaType()))
     }
 
+    fun putContent(noteId: String, content: String) {
+        call("PUT", "notes/$noteId/content", content.toRequestBody("text/plain".toMediaType()))
+    }
+
     fun addAttribute(noteId: String, type: String, name: String, value: String, isInheritable: Boolean = false): JsonObject =
         post("attributes", buildJsonObject {
             put("noteId", noteId); put("type", type); put("name", name); put("value", value); put("isInheritable", isInheritable)

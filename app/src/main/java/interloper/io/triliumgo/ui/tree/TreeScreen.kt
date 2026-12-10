@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
@@ -22,6 +23,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -59,6 +61,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import interloper.io.triliumgo.account.AccountRepository
 import interloper.io.triliumgo.data.db.NoteDao
 import interloper.io.triliumgo.data.db.TreeItem
+import interloper.io.triliumgo.data.sync.RoomSyncStore
 import interloper.io.triliumgo.sync.SyncManager
 import interloper.io.triliumgo.sync.SyncScheduler
 import interloper.io.triliumgo.sync.SyncState
@@ -79,6 +82,7 @@ class TreeViewModel @AssistedInject constructor(
     private val syncManager: SyncManager,
     private val accounts: AccountRepository,
     private val scheduler: SyncScheduler,
+    store: RoomSyncStore,
 ) : ViewModel() {
     @AssistedFactory
     interface Factory {
@@ -90,6 +94,7 @@ class TreeViewModel @AssistedInject constructor(
         .map { note -> if (route.noteId == "root") "Notes" else note?.title ?: route.title ?: "" }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), route.title ?: if (route.noteId == "root") "Notes" else "")
     val sync: StateFlow<SyncState> = syncManager.state
+    val conflicts: StateFlow<Int> = store.observeParkedConflictCount().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
     val serverUrl: StateFlow<String?> = accounts.account.map { it?.serverUrl }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     private val _disconnected = MutableStateFlow(false)
@@ -121,6 +126,8 @@ fun TreeScreen(
     onOpenChildren: (noteId: String, title: String) -> Unit,
     onReconnect: (serverUrl: String?) -> Unit,
     onDisconnected: () -> Unit,
+    onNewNote: (parentNoteId: String, parentTitle: String) -> Unit,
+    onOpenConflicts: () -> Unit,
     viewModel: TreeViewModel = hiltViewModel<TreeViewModel, TreeViewModel.Factory>(key = route.toString()) { it.create(route) },
 ) {
     val items by viewModel.items.collectAsStateWithLifecycle()
@@ -128,6 +135,7 @@ fun TreeScreen(
     val sync by viewModel.sync.collectAsStateWithLifecycle()
     val serverUrl by viewModel.serverUrl.collectAsStateWithLifecycle()
     val disconnected by viewModel.disconnected.collectAsStateWithLifecycle()
+    val conflicts by viewModel.conflicts.collectAsStateWithLifecycle()
     LaunchedEffect(disconnected) { if (disconnected) onDisconnected() }
 
     TreeContent(
@@ -140,6 +148,9 @@ fun TreeScreen(
         onOpenChildren = onOpenChildren,
         onReconnect = { onReconnect(serverUrl) },
         onDisconnect = viewModel::disconnect,
+        conflicts = conflicts,
+        onNewNote = { onNewNote(route.noteId, title) },
+        onOpenConflicts = onOpenConflicts,
     )
 }
 
@@ -155,6 +166,9 @@ fun TreeContent(
     onOpenChildren: (noteId: String, title: String) -> Unit,
     onReconnect: () -> Unit,
     onDisconnect: () -> Unit,
+    conflicts: Int = 0,
+    onNewNote: () -> Unit = {},
+    onOpenConflicts: () -> Unit = {},
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     val running = sync is SyncState.Running
@@ -180,9 +194,18 @@ fun TreeContent(
                 },
             )
         },
+        floatingActionButton = {
+            ExtendedFloatingActionButton(
+                onClick = onNewNote,
+                icon = { Icon(Icons.Filled.Add, null) },
+                text = { Text("New note") },
+                modifier = Modifier.testTag("newNote"),
+            )
+        },
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
             SyncStrip(sync, onReconnect)
+            if (conflicts > 0) ConflictBanner(conflicts, onOpenConflicts)
             PullToRefreshBox(isRefreshing = running, onRefresh = onRefresh, modifier = Modifier.fillMaxSize()) {
                 when {
                     items == null -> Unit
@@ -218,6 +241,21 @@ private fun SyncStrip(sync: SyncState, onReconnect: () -> Unit) {
                 overflow = TextOverflow.Ellipsis,
             )
             if (failed?.needsReconnect == true) TextButton(onClick = onReconnect) { Text("Sign in again") }
+        }
+    }
+}
+
+@Composable
+private fun ConflictBanner(count: Int, onReview: () -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.tertiaryContainer) {
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                if (count == 1) "1 edit clashes with the server and needs your choice" else "$count edits clash with the server and need your choice",
+                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = onReview, modifier = Modifier.testTag("reviewConflicts")) { Text("Review") }
         }
     }
 }

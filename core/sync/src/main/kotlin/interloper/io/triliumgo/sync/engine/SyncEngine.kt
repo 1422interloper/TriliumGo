@@ -12,7 +12,7 @@ import kotlinx.coroutines.sync.withLock
 
 /**
  * Runs the sync loop against one server: login, pull, push, pull, finished, integrity check,
- * repeated until nothing is left (docs/sync-protocol.md section 10).
+ * repeated until nothing is left (docs/sync-protocol.md section 11).
  *
  * Trilium's own client pushes first. We pull first so an unsent local edit meets the server's
  * competing change while it is still unsent, and the store can park the conflict for the user
